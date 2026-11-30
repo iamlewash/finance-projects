@@ -54,27 +54,32 @@ def safe_csv_note(note):
 def add_transaction(connection, today):
     with st.expander("Add a transaction"):
         kind = st.radio("Type", list(CATEGORIES), horizontal=True)
-        with st.form("transaction", clear_on_submit=True):
+        with st.form("transaction", enter_to_submit=False):
             posted_on = st.date_input("Date", value=today)
             category = st.selectbox("Category", CATEGORIES[kind], key=f"category_{kind}")
             amount = st.number_input(
                 "Amount (KSh)", min_value=0.01, max_value=1_000_000_000.0,
-                value=100.0, step=0.01, format="%.2f",
+                value=None, step=0.01, format="%.2f",
+                placeholder="Enter an amount", required=True,
             )
             note = st.text_input("Note (optional)", max_chars=200)
             submitted = st.form_submit_button("Save transaction", type="primary")
 
         if submitted:
+            if amount is None:
+                st.error("Enter a transaction amount.")
+                return
+            amount_cents = to_cents(amount)
             with connection:
                 connection.execute(
                     """
                     INSERT INTO transactions (posted_on, kind, category, amount_cents, note)
                     VALUES (?, ?, ?, ?, ?)
                     """,
-                    (posted_on.isoformat(), kind, category, to_cents(amount), note.strip()),
+                    (posted_on.isoformat(), kind, category, amount_cents, note.strip()),
                 )
             st.session_state["report_month"] = posted_on.replace(day=1)
-            st.success("Transaction saved.")
+            st.success(f"Saved {kind.lower()} of {format_money(amount_cents)}.")
 
 
 def show_report(connection, month):
@@ -107,14 +112,17 @@ def show_report(connection, month):
         "SELECT limit_cents FROM budgets WHERE month = ?", (month_key,)
     ).fetchone()
     with st.expander("Monthly spending budget"):
-        with st.form(f"budget_{month_key}"):
+        with st.form(f"budget_{month_key}", enter_to_submit=False):
             limit = st.number_input(
                 "Expense limit (KSh)", min_value=0.0, max_value=1_000_000_000.0,
-                value=budget[0] / 100 if budget else 0.0, step=0.01, format="%.2f",
+                value=budget[0] / 100 if budget else None, step=0.01, format="%.2f",
                 key=f"expense_limit_{month_key}",
+                placeholder="Enter your monthly limit", required=True,
             )
             save_budget = st.form_submit_button("Save budget")
-        if save_budget:
+        if save_budget and limit is None:
+            st.error("Enter a monthly spending limit.")
+        elif save_budget:
             budget = (to_cents(limit),)
             with connection:
                 connection.execute(
@@ -124,6 +132,7 @@ def show_report(connection, month):
                     """,
                     (month_key, budget[0]),
                 )
+            st.success(f"Saved spending limit of {format_money(budget[0])}.")
     if budget:
         remaining = budget[0] - expenses
         status = "Budget remaining" if remaining >= 0 else "Over budget"
